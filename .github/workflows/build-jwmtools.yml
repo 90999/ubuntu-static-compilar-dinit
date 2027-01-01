@@ -36,9 +36,17 @@ jobs:
           find slock -maxdepth 2 -type f -print
           sed -n '1,120p' slock/config.mk
 
-      - name: Build slock
+      - name: Patch and build slock
         working-directory: slock
-        run: make clean && make -j"$(nproc)"
+        run: |
+          set -euo pipefail
+
+          sed -i '1i #include <crypt.h>' slock.c
+
+          sed -i 's/if (system("xinput --set-prop '\''ImPS\/2 Generic Wheel Mouse'\'' '\''Device Enabled'\'' '\''1'\''") != 0);/if (system("xinput --set-prop '\''ImPS\/2 Generic Wheel Mouse'\'' '\''Device Enabled'\'' '\''1'\''") != 0) {}/' slock.c
+
+          make clean
+          make -j"$(nproc)"
 
       - name: Collect artifacts
         run: |
