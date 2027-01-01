@@ -41,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          sed -i 's/^CPPFLAGS = /CPPFLAGS = -D_GNU_SOURCE /' config.mk
           sed -i '1i #include <crypt.h>' slock.c
 
           sed -i 's/if (system("xinput --set-prop '\''ImPS\/2 Generic Wheel Mouse'\'' '\''Device Enabled'\'' '\''1'\''") != 0);/if (system("xinput --set-prop '\''ImPS\/2 Generic Wheel Mouse'\'' '\''Device Enabled'\'' '\''1'\''") != 0) {}/' slock.c
