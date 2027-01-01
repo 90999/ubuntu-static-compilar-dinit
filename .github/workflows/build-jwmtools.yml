@@ -1,0 +1,188 @@
+name: Build jwmtools
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * 0"
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        include:
+          - arch: x64
+            runner: ubuntu-26.04
+            artifact_suffix: x86_64
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+            artifact_suffix: aarch64
+
+    steps:
+      - name: Checkout jwmtools
+        uses: actions/checkout@v4
+        with:
+          repository: kostelnik/jwmtools
+          ref: main
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential \
+            pkg-config \
+            autoconf \
+            automake \
+            libtool \
+            git \
+            libglib2.0-dev \
+            libgtk-3-dev \
+            libglade2-dev \
+            libasound2-dev \
+            libpulse-dev \
+            libblkid-dev \
+            libmdsp-dev \
+            pmount \
+            mount \
+            udev \
+            libx11-dev \
+            libxext-dev \
+            libxrandr-dev \
+            libxfixes-dev \
+            libxrender-dev \
+            libxinerama-dev \
+            libxpm-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxtst-dev \
+            libdbus-1-dev
+
+      - name: Inspect build system
+        run: |
+          echo "PWD=$(pwd)"
+          ls -la
+          find . -maxdepth 2 -type f \( -name 'configure*' -o -name 'Makefile*' -o -name 'CMakeLists.txt' -o -name 'meson.build' -o -name 'autogen.sh' \) -print
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+
+          if [ -x ./autogen.sh ]; then
+            ./autogen.sh
+          fi
+
+          if [ -f ./configure ]; then
+            ./configure \
+              --prefix="${PWD}/install" \
+              --sysconfdir=/etc \
+              --localstatedir=/var
+          elif [ -f CMakeLists.txt ]; then
+            cmake -S . -B build \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="${PWD}/install"
+          elif [ -f meson.build ]; then
+            meson setup build \
+              --prefix="${PWD}/install" \
+              --buildtype=release
+          else
+            echo "No supported build system found"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          set -euo pipefail
+
+          if [ -f Makefile ]; then
+            make -j"$(nproc)"
+          elif [ -f build/Makefile ]; then
+            cmake --build build --parallel "$(nproc)"
+          elif [ -f build/build.ninja ]; then
+            ninja -C build -j"$(nproc)"
+          else
+            echo "Build files not found"
+            exit 1
+          fi
+
+      - name: Install into staging directory
+        run: |
+          set -euo pipefail
+          mkdir -p install
+
+          if [ -f Makefile ]; then
+            make install DESTDIR="${PWD}/staging"
+          elif [ -f build/Makefile ]; then
+            cmake --install build --prefix="${PWD}/install" --destdir="${PWD}/staging"
+          elif [ -f build/build.ninja ]; then
+            DESTDIR="${PWD}/staging" ninja -C build install
+          fi
+
+          find staging -type f -exec chmod +x {} \; 2>/dev/null || true
+          find staging -type f -print
+
+      - name: Collect binaries and runtime files
+        id: collect
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+
+          # 复制安装目录中的可执行文件、脚本、配置、图标和菜单资源
+          if [ -d staging ]; then
+            cp -a staging/. dist/
+          fi
+
+          # 额外复制源码中可能直接生成在项目根目录的可执行文件
+          find . -maxdepth 3 -type f \
+            ! -path './.git/*' \
+            ! -path './build/*' \
+            ! -path './install/*' \
+            ! -path './staging/*' \
+            -executable -print0 | while IFS= read -r -d '' f; do
+              case "$(file -b "$f")" in
+                *ELF*|*script*)
+                  mkdir -p "dist/root-binaries/$(dirname "$f")"
+                  cp -a "$f" "dist/root-binaries/$f"
+                  ;;
+              esac
+            done
+
+          # 保留源码中的说明、许可证和资源文件
+          cp -a README* LICENSE* COPYING* INSTALL* dist/ 2>/dev/null || true
+
+          # 生成版本信息
+          {
+            echo "jwmtools build"
+            echo "Commit: $GITHUB_SHA"
+            echo "Ref: $GITHUB_REF"
+            echo "Runner: $RUNNER_OS $RUNNER_ARCH"
+            echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo
+            echo "Installed files:"
+            find dist -type f | sort
+          } > dist/BUILD_INFO.txt
+
+          tar -czf "jwmtools-${{ matrix.artifact_suffix }}.tar.gz" -C dist .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jwmtools-${{ matrix.artifact_suffix }}
+          path: |
+            jwmtools-${{ matrix.artifact_suffix }}.tar.gz
+            dist/**
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: jwmtools-${{ matrix.artifact_suffix }}.tar.gz
+          generate_release_notes: true
