@@ -1,10 +1,10 @@
-name: Build jwmtools
+name: Build slock
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "要编译的 Git 分支、标签或 commit"
+        description: "jwmtools 的 Git 分支、标签或 commit"
         required: false
         default: "master"
 
@@ -20,155 +20,56 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
 
-      - name: Install build dependencies
+      - name: Install slock dependencies
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential \
             pkg-config \
-            autoconf \
-            automake \
-            libtool \
-            git \
-            libglib2.0-dev \
-            libgtk-3-dev \
-            libasound2-dev \
-            libpulse-dev \
-            libblkid-dev \
-            pmount \
-            mount \
-            udev \
             libx11-dev \
             libxext-dev \
-            libxrandr-dev \
-            libxfixes-dev \
-            libxrender-dev \
-            libxinerama-dev \
-            libxpm-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxtst-dev \
-            libdbus-1-dev
+            libxcrypt-dev
 
-      - name: Show repository information
+      - name: Show slock files
         run: |
-          echo "PWD=$(pwd)"
-          echo "Requested ref: ${{ inputs.ref }}"
-          echo "Resolved commit: $(git rev-parse HEAD)"
-          echo "Remote branches:"
-          git branch -r
-          echo "Tags:"
-          git tag --list
-          ls -la
-          find . -maxdepth 2 -type f \( -name 'configure*' -o -name 'Makefile*' -o -name 'CMakeLists.txt' -o -name 'meson.build' -o -name 'autogen.sh' \) -print
+          echo "Commit: $(git rev-parse HEAD)"
+          find slock -maxdepth 2 -type f -print
+          sed -n '1,120p' slock/config.mk
 
-      - name: Configure
+      - name: Build slock
+        working-directory: slock
+        run: make clean && make -j"$(nproc)"
+
+      - name: Collect artifacts
         run: |
           set -euo pipefail
 
-          if [ -x ./autogen.sh ]; then
-            ./autogen.sh
-          fi
+          mkdir -p dist/slock
+          cp -a slock/slock dist/slock/
+          cp -a slock/LICENSE slock/README slock/Makefile slock/config.mk slock/slock.c dist/slock/
 
-          if [ -f ./configure ]; then
-            # 不安装 libglade2-dev / libmdsp-dev，
-            # 让 configure 自动禁用依赖它们的组件。
-            ./configure \
-              --prefix="${PWD}/install" \
-              --sysconfdir=/etc \
-              --localstatedir=/var
-          elif [ -f CMakeLists.txt ]; then
-            cmake -S . -B build \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_INSTALL_PREFIX="${PWD}/install"
-          elif [ -f meson.build ]; then
-            meson setup build \
-              --prefix="${PWD}/install" \
-              --buildtype=release
-          else
-            echo "No supported build system found"
-            exit 1
-          fi
-
-      - name: Build
-        run: |
-          set -euo pipefail
-
-          if [ -f Makefile ]; then
-            make -j"$(nproc)"
-          elif [ -f build/Makefile ]; then
-            cmake --build build --parallel "$(nproc)"
-          elif [ -f build/build.ninja ]; then
-            ninja -C build -j"$(nproc)"
-          else
-            echo "Build files not found"
-            exit 1
-          fi
-
-      - name: Install into staging directory
-        run: |
-          set -euo pipefail
-          mkdir -p install
-
-          if [ -f Makefile ]; then
-            make install DESTDIR="${PWD}/staging"
-          elif [ -f build/Makefile ]; then
-            cmake --install build --prefix="${PWD}/install" --destdir="${PWD}/staging"
-          elif [ -f build/build.ninja ]; then
-            DESTDIR="${PWD}/staging" ninja -C build install
-          fi
-
-          find staging -type f -exec chmod +x {} \; 2>/dev/null || true
-          find staging -type f -print
-
-      - name: Collect binaries and runtime files
-        run: |
-          set -euo pipefail
-
-          mkdir -p dist
-
-          if [ -d staging ]; then
-            cp -a staging/. dist/
-          fi
-
-          find . -maxdepth 3 -type f \
-            ! -path './.git/*' \
-            ! -path './build/*' \
-            ! -path './install/*' \
-            ! -path './staging/*' \
-            -executable -print0 | while IFS= read -r -d '' f; do
-              case "$(file -b "$f")" in
-                *ELF*|*script*)
-                  mkdir -p "dist/root-binaries/$(dirname "$f")"
-                  cp -a "$f" "dist/root-binaries/$f"
-                  ;;
-              esac
-            done
-
-          cp -a README* LICENSE* COPYING* INSTALL* dist/ 2>/dev/null || true
+          chmod 755 dist/slock/slock
 
           {
-            echo "jwmtools build"
+            echo "slock build"
+            echo "Repository: https://github.com/kostelnik/jwmtools"
             echo "Requested ref: ${{ inputs.ref }}"
             echo "Commit: $(git rev-parse HEAD)"
             echo "Runner: $RUNNER_OS $RUNNER_ARCH"
             echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
             echo
-            echo "Note: libglade2-dev and libmdsp-dev were unavailable in Ubuntu 26.04."
-            echo "Components requiring those libraries may be disabled."
-            echo
-            echo "Installed files:"
-            find dist -type f | sort
+            file dist/slock/slock
+            ldd dist/slock/slock || true
           } > dist/BUILD_INFO.txt
 
-          tar -czf jwmtools-x86_64.tar.gz -C dist .
+          tar -czf slock-x86_64.tar.gz -C dist .
 
-      - name: Upload build artifact
+      - name: Upload slock artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jwmtools-x86_64
+          name: slock-x86_64
           path: |
-            jwmtools-x86_64.tar.gz
+            slock-x86_64.tar.gz
             dist/**
           if-no-files-found: error
           retention-days: 90
