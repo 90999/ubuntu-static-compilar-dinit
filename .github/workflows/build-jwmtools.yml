@@ -1,34 +1,23 @@
 name: Build jwmtools
 
 on:
-  push:
-    branches: [main, master]
-  pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: "0 0 * * 0"
+    inputs:
+      ref:
+        description: "要编译的 Git 分支、标签或 commit"
+        required: false
+        default: "master"
 
 jobs:
   build:
     runs-on: ubuntu-26.04
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x64, arm64]
-        include:
-          - arch: x64
-            runner: ubuntu-26.04
-            artifact_suffix: x86_64
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-            artifact_suffix: aarch64
 
     steps:
       - name: Checkout jwmtools
         uses: actions/checkout@v4
         with:
           repository: kostelnik/jwmtools
-          ref: main
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
 
       - name: Install build dependencies
@@ -63,9 +52,15 @@ jobs:
             libxtst-dev \
             libdbus-1-dev
 
-      - name: Inspect build system
+      - name: Show repository information
         run: |
           echo "PWD=$(pwd)"
+          echo "Requested ref: ${{ inputs.ref }}"
+          echo "Resolved commit: $(git rev-parse HEAD)"
+          echo "Remote branches:"
+          git branch -r
+          echo "Tags:"
+          git tag --list
           ls -la
           find . -maxdepth 2 -type f \( -name 'configure*' -o -name 'Makefile*' -o -name 'CMakeLists.txt' -o -name 'meson.build' -o -name 'autogen.sh' \) -print
 
@@ -127,18 +122,15 @@ jobs:
           find staging -type f -print
 
       - name: Collect binaries and runtime files
-        id: collect
         run: |
           set -euo pipefail
 
           mkdir -p dist
 
-          # 复制安装目录中的可执行文件、脚本、配置、图标和菜单资源
           if [ -d staging ]; then
             cp -a staging/. dist/
           fi
 
-          # 额外复制源码中可能直接生成在项目根目录的可执行文件
           find . -maxdepth 3 -type f \
             ! -path './.git/*' \
             ! -path './build/*' \
@@ -153,14 +145,12 @@ jobs:
               esac
             done
 
-          # 保留源码中的说明、许可证和资源文件
           cp -a README* LICENSE* COPYING* INSTALL* dist/ 2>/dev/null || true
 
-          # 生成版本信息
           {
             echo "jwmtools build"
-            echo "Commit: $GITHUB_SHA"
-            echo "Ref: $GITHUB_REF"
+            echo "Requested ref: ${{ inputs.ref }}"
+            echo "Commit: $(git rev-parse HEAD)"
             echo "Runner: $RUNNER_OS $RUNNER_ARCH"
             echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
             echo
@@ -168,21 +158,14 @@ jobs:
             find dist -type f | sort
           } > dist/BUILD_INFO.txt
 
-          tar -czf "jwmtools-${{ matrix.artifact_suffix }}.tar.gz" -C dist .
+          tar -czf jwmtools-x86_64.tar.gz -C dist .
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: jwmtools-${{ matrix.artifact_suffix }}
+          name: jwmtools-x86_64
           path: |
-            jwmtools-${{ matrix.artifact_suffix }}.tar.gz
+            jwmtools-x86_64.tar.gz
             dist/**
           if-no-files-found: error
           retention-days: 90
-
-      - name: Upload to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: jwmtools-${{ matrix.artifact_suffix }}.tar.gz
-          generate_release_notes: true
