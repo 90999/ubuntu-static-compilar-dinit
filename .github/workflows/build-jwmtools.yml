@@ -32,11 +32,9 @@ jobs:
             git \
             libglib2.0-dev \
             libgtk-3-dev \
-            libglade2-dev \
             libasound2-dev \
             libpulse-dev \
             libblkid-dev \
-            libmdsp-dev \
             pmount \
             mount \
             udev \
@@ -73,6 +71,8 @@ jobs:
           fi
 
           if [ -f ./configure ]; then
+            # 不安装 libglade2-dev / libmdsp-dev，
+            # 让 configure 自动禁用依赖它们的组件。
             ./configure \
               --prefix="${PWD}/install" \
               --sysconfdir=/etc \
@@ -153,6 +153,9 @@ jobs:
             echo "Commit: $(git rev-parse HEAD)"
             echo "Runner: $RUNNER_OS $RUNNER_ARCH"
             echo "Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+            echo
+            echo "Note: libglade2-dev and libmdsp-dev were unavailable in Ubuntu 26.04."
+            echo "Components requiring those libraries may be disabled."
             echo
             echo "Installed files:"
             find dist -type f | sort
