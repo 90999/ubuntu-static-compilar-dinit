@@ -28,7 +28,7 @@ jobs:
             pkg-config \
             libx11-dev \
             libxext-dev \
-            libxcrypt-dev
+            libcrypt-dev
 
       - name: Show slock files
         run: |
